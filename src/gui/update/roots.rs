@@ -182,22 +182,27 @@ pub(crate) fn remove_root(state: &mut Sonora, index: usize) -> Task<Message> {
                     state.rebuild_library_derived_state();
                     clear_selection_and_inspector(state);
 
-                    state.status = if failures == 0 {
-                        format!(
-                            "Removed folder: {} (removed {} uncovered track record{})",
-                            removed.display(),
-                            deleted_count,
-                            if deleted_count == 1 { "" } else { "s" }
-                        )
-                    } else {
-                        format!(
-                            "Removed folder: {} (removed {} uncovered track record{}, reloaded with {} tag read failures)",
-                            removed.display(),
-                            deleted_count,
-                            if deleted_count == 1 { "" } else { "s" },
-                            failures
-                        )
+                    let record_suffix = match deleted_count {
+                        1 => "",
+                        _ => "s",
                     };
+
+                    let mut status = format!(
+                        "Removed folder: {} (removed {} uncovered track record{}",
+                        removed.display(),
+                        deleted_count,
+                        record_suffix
+                    );
+
+                    if failures > 0 {
+                        status.push_str(&format!(
+                            ", reloaded with {failures} tag read failure{}",
+                            if failures == 1 { "" } else { "s" }
+                        ));
+                    }
+
+                    status.push(')');
+                    state.status = status;
                 }
                 Err(error) => {
                     clear_selection_and_inspector(state);

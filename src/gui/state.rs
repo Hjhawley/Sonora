@@ -223,7 +223,10 @@ pub(crate) enum ArtworkEdit {
 impl ArtworkEdit {
     #[inline]
     pub fn is_unchanged(&self) -> bool {
-        matches!(self, Self::Unchanged)
+        match self {
+            Self::Unchanged => true,
+            Self::Remove | Self::Replace { .. } => false,
+        }
     }
 }
 
