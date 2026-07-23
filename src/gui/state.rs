@@ -4,8 +4,8 @@
 //! - no view code (rendering)
 //! - no update code (state transitions)
 //! - no blocking IO except light startup library restore
-//! If you’re looking for "how things change", that lives in 'gui/update/*'.
-//! If you’re looking for "how things look", that lives in 'gui/view/*'.
+//! If you’re looking for "how things change", that lives in `gui/update/*`.
+//! If you’re looking for "how things look", that lives in `gui/view/*`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,7 +25,7 @@ use super::query::{
 
 /// What the inspector shows when selected files have different metadata for the same fields.
 /// - This is a UI display string, not the true source of mixed-state meaning.
-/// - Real mixed-state is tracked structurally in 'Sonora::inspector_mixed'.
+/// - Real mixed-state is tracked structurally in `Sonora::inspector_mixed`.
 /// - The view renders this in a distinct color so it cannot be mistaken for a literal value.
 pub(crate) const MIXED_SENTINEL: &str = "<mixed>";
 
@@ -106,7 +106,7 @@ pub(crate) enum PlaybackContext {
 
 /// Grouping key for Album View.
 /// This is a UI grouping key, not a DB key.
-/// It’s derived from 'TrackRow' values using grouping rules.
+/// It’s derived from `TrackRow` values using grouping rules.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct AlbumKey {
     pub album_artist: String,
@@ -121,8 +121,8 @@ pub(crate) enum AlbumPressTarget {
 }
 
 /// Draft editable metadata (strings so the user can type anything).
-/// Mixed-state is tracked separately in 'Sonora::inspector_mixed'.
-/// When a field is mixed, the draft typically contains 'MIXED_SENTINEL' for display.
+/// Mixed-state is tracked separately in `Sonora::inspector_mixed`.
+/// When a field is mixed, the draft typically contains `MIXED_SENTINEL` for display.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct InspectorDraft {
     pub title: String,
@@ -288,16 +288,16 @@ pub(crate) struct Sonora {
     // Library (canonical rows for current scope)
     pub tracks: Vec<TrackRow>,
 
-    /// Cache: 'TrackId' -> current 'Vec' index.
+    /// Cache: `TrackId` -> current `Vec` index.
     pub track_index: BTreeMap<TrackId, usize>,
 
-    /// Cache: one precomputed normalized query/sort row per entry in 'tracks'.
+    /// Cache: one precomputed normalized query/sort row per entry in `tracks`.
     pub query_rows: Vec<QueryTrackCache>,
 
-    /// Cache: 'AlbumKey' -> ordered list of 'TrackId's in that album group.
+    /// Cache: `AlbumKey` -> ordered list of `TrackId`s in that album group.
     pub album_groups: BTreeMap<AlbumKey, Vec<TrackId>>,
 
-    /// Cache: 'TrackId' -> decoded cover image handle (for quick UI rendering).
+    /// Cache: `TrackId` -> decoded cover image handle (for quick UI rendering).
     pub cover_cache: BTreeMap<TrackId, iced::widget::image::Handle>,
 
     // Track View query / display controls
@@ -327,13 +327,13 @@ pub(crate) struct Sonora {
     // Playback (core handle + UI state)
     pub playback: Option<PlaybackController>,
 
-    /// Receiver of engine events (polled via 'TickPlayback').
+    /// Receiver of engine events (polled via `TickPlayback`).
     pub playback_events: Option<RefCell<Receiver<PlayerEvent>>>,
 
     /// Current engine playback session id.
     pub active_playback_id: Option<u64>,
 
-    /// True after issuing a PlayFile/Seek that should produce a fresh 'Started' event.
+    /// True after issuing a PlayFile/Seek that should produce a fresh `Started` event.
     /// While this is true, stale non-Started transport events are ignored.
     pub awaiting_started: bool,
 
@@ -352,7 +352,7 @@ pub(crate) struct Sonora {
     pub repeat_mode: RepeatMode,
     pub playback_context: PlaybackContext,
 
-    /// Persistent queue order used only when 'play_order == PlayOrder::Shuffle'.
+    /// Persistent queue order used only when `play_order == PlayOrder::Shuffle`.
     pub shuffled_ids: Vec<TrackId>,
 
     // Selection / navigation
@@ -360,8 +360,8 @@ pub(crate) struct Sonora {
     pub library_scope: LibraryScope,
 
     /// In Album View:
-    /// - 'None' => album grid
-    /// - 'Some(key)' => album detail screen
+    /// - `None` => album grid
+    /// - `Some(key)` => album detail screen
     pub selected_album: Option<AlbumKey>,
 
     pub selected_tracks: BTreeSet<TrackId>,
@@ -388,9 +388,9 @@ pub(crate) struct Sonora {
     /// state and must never be written merely because another field changed.
     pub inspector_touched_fields: BTreeSet<InspectorField>,
 
-    /// 'true' means "selected files disagree on this field".
+    /// `true` means "selected files disagree on this field".
     /// This is the authoritative mixed-state signal.
-    /// The inspector draft may display 'MIXED_SENTINEL', but save logic should rely
+    /// The inspector draft may display `MIXED_SENTINEL`, but save logic should rely
     /// on this structure rather than trusting the raw string.
     pub inspector_mixed: BTreeMap<InspectorField, bool>,
 }
@@ -705,6 +705,8 @@ pub(crate) enum Message {
 
     // Roots
     RootInputChanged(String),
+    BrowseRootPressed,
+    RootFolderChosen(Option<PathBuf>),
     AddRootPressed,
     RemoveRoot(usize),
 

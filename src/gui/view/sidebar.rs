@@ -80,7 +80,7 @@ pub(crate) fn build_sidebar(state: &Sonora) -> iced::widget::Container<'_, Messa
 
     let view_toggle = row![albums_btn, tracks_btn].spacing(8);
 
-    // Context-sensitive action section:
+    // Context-sensitive action section.
     let visibility_btn = match state.library_scope {
         LibraryScope::Library => {
             if busy || !has_selection {
@@ -112,15 +112,23 @@ pub(crate) fn build_sidebar(state: &Sonora) -> iced::widget::Container<'_, Messa
     }
     .width(Length::Fill);
 
+    let browse_btn = if busy {
+        button("Browse…").style(sonora_button_muted)
+    } else {
+        button("Browse…")
+            .on_press(Message::BrowseRootPressed)
+            .style(sonora_button)
+    }
+    .width(Length::Fill);
+
     let root_input = text_input("Add folder path", &state.root_input)
         .on_input(Message::RootInputChanged)
         .on_submit(Message::AddRootPressed)
         .width(Length::Fill)
         .style(sonora_input);
 
-    // Keep Add compact but intentional.
     let add_btn = if busy {
-        button("Add").style(sonora_button)
+        button("Add").style(sonora_button_muted)
     } else {
         button("Add")
             .on_press(Message::AddRootPressed)
@@ -132,24 +140,23 @@ pub(crate) fn build_sidebar(state: &Sonora) -> iced::widget::Container<'_, Messa
 
     let mut roots_list = column![];
 
-    for (i, p) in state.roots.iter().enumerate() {
+    for (index, path) in state.roots.iter().enumerate() {
         let remove_btn = if busy {
-            button("✕").style(sonora_button)
+            button("✕").style(sonora_button_muted)
         } else {
             button("✕")
-                .on_press(Message::RemoveRoot(i))
+                .on_press(Message::RemoveRoot(index))
                 .style(sonora_button)
         }
         .width(Length::Fixed(40.0));
 
-        // Keep roots visually compact.
-        let path_txt = text(p.display().to_string())
+        let path_text = text(path.display().to_string())
             .size(12)
             .color(SECONDARY_TEXT)
             .width(Length::Fill);
 
         roots_list = roots_list.push(
-            row![path_txt, remove_btn]
+            row![path_text, remove_btn]
                 .spacing(8)
                 .align_y(iced::Alignment::Center),
         );
@@ -157,32 +164,23 @@ pub(crate) fn build_sidebar(state: &Sonora) -> iced::widget::Container<'_, Messa
 
     let roots_panel = scrollable(roots_list.spacing(8)).height(Length::Fixed(180.0));
 
-    // Sidebar hierarchy:
-    // - top status/scan cluster
-    // - clearly separated sections
-    // - more vertical rhythm between sections than within sections
     let col = column![
-        // Status cluster:
-        // visually low priority, but kept near Scan because they are part of the
-        // same mental model: "what state is the library in right now?"
         column![text(&state.status).size(12).color(SECONDARY_TEXT), scan_btn,].spacing(10),
-        // Scope section
         column![section_title("Scope"), scope_toggle,].spacing(8),
-        // Layout section
         column![section_title("Layout"), view_toggle,].spacing(8),
-        // Actions section
         column![section_title("Actions"), visibility_btn,].spacing(8),
-        // Folder management section
         column![
             section_title("Library folders"),
             text("Saved library roots").size(12).color(SECONDARY_TEXT),
+            browse_btn,
+            text("Or enter a path manually")
+                .size(11)
+                .color(SECONDARY_TEXT),
             add_row,
             roots_panel,
         ]
         .spacing(8),
     ]
-    // Larger gap between sections than inside sections.
-    // This is the main rhythm fix for the sidebar.
     .spacing(18);
 
     container(scrollable(col).height(Length::Fill)).padding(14)

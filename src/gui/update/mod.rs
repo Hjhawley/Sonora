@@ -32,6 +32,8 @@ pub(crate) fn update(state: &mut Sonora, message: Message) -> Task<Message> {
 
         // Roots
         Message::RootInputChanged(value) => roots::root_input_changed(state, value),
+        Message::BrowseRootPressed => roots::browse_root_pressed(state),
+        Message::RootFolderChosen(selected) => roots::root_folder_chosen(state, selected),
         Message::AddRootPressed => roots::add_root_pressed(state),
         Message::RemoveRoot(index) => roots::remove_root(state, index),
 
