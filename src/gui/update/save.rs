@@ -8,6 +8,7 @@
 //! - Untouched mixed and display-only values are preserved.
 //! - Track and disc counter formatting is retained exactly.
 //! - Artwork-only saves do not rewrite textual metadata.
+//! - Cover edits preserve other embedded pictures and refresh fallback previews.
 //! - Every file in a batch is attempted, even if another file fails.
 //! - Successful file changes are re-read and retained after partial failure.
 //! - Successfully refreshed rows are written back to SQLite.
@@ -22,116 +23,17 @@ use super::super::state::{
     ArtworkEdit, InspectorField, Message, SaveFileOutcome, SaveReport, SavedArtworkAction, Sonora,
     is_mixed_display_value,
 };
-use super::super::util::{
-    extract_year_from_release_date, parse_optional_release_date, parse_optional_u32,
-};
+use super::super::util::{parse_optional_release_date, parse_optional_u32};
 use super::inspector::load_inspector_from_selection;
 use super::util::spawn_blocking;
 use crate::core::types::{TrackId, TrackRow};
 
-#[derive(Debug, Clone)]
-struct CounterValue {
-    text: String,
-    numeric: u32,
-}
-
-#[derive(Debug, Default, Clone)]
-struct InspectorPatch {
-    title: Option<Option<String>>,
-    artist: Option<Option<String>>,
-    album: Option<Option<String>>,
-    album_artist: Option<Option<String>>,
-    composer: Option<Option<String>>,
-
-    track_no: Option<Option<CounterValue>>,
-    track_total: Option<Option<CounterValue>>,
-    disc_no: Option<Option<CounterValue>>,
-    disc_total: Option<Option<CounterValue>>,
-
-    release_date: Option<Option<String>>,
-    genre: Option<Option<String>>,
-
-    grouping: Option<Option<String>>,
-    content_group: Option<Option<String>>,
-    comment: Option<Option<String>>,
-    lyrics: Option<Option<String>>,
-    lyricist: Option<Option<String>>,
-
-    conductor: Option<Option<String>>,
-    remixer: Option<Option<String>>,
-    publisher: Option<Option<String>>,
-    subtitle: Option<Option<String>>,
-    bpm: Option<Option<u32>>,
-    key: Option<Option<String>>,
-    mood: Option<Option<String>>,
-    language: Option<Option<String>>,
-    isrc: Option<Option<String>>,
-    encoder_settings: Option<Option<String>>,
-    encoded_by: Option<Option<String>>,
-    copyright: Option<Option<String>>,
-}
-
-impl InspectorPatch {
-    fn apply_to(&self, row: &mut TrackRow) {
-        apply_text_change(&self.title, &mut row.title);
-        apply_text_change(&self.artist, &mut row.artist);
-        apply_text_change(&self.album, &mut row.album);
-        apply_text_change(&self.album_artist, &mut row.album_artist);
-        apply_text_change(&self.composer, &mut row.composer);
-
-        apply_counter_change(&self.track_no, &mut row.track_no_text, &mut row.track_no);
-
-        apply_counter_change(
-            &self.track_total,
-            &mut row.track_total_text,
-            &mut row.track_total,
-        );
-
-        apply_counter_change(&self.disc_no, &mut row.disc_no_text, &mut row.disc_no);
-
-        apply_counter_change(
-            &self.disc_total,
-            &mut row.disc_total_text,
-            &mut row.disc_total,
-        );
-
-        if let Some(value) = &self.release_date {
-            row.release_date = value.clone();
-            row.year = extract_year_from_release_date(row.release_date.as_deref());
-        }
-
-        apply_text_change(&self.genre, &mut row.genre);
-
-        apply_text_change(&self.grouping, &mut row.grouping);
-        apply_text_change(&self.content_group, &mut row.content_group);
-        apply_text_change(&self.comment, &mut row.comment);
-        apply_text_change(&self.lyrics, &mut row.lyrics);
-        apply_text_change(&self.lyricist, &mut row.lyricist);
-
-        apply_text_change(&self.conductor, &mut row.conductor);
-        apply_text_change(&self.remixer, &mut row.remixer);
-        apply_text_change(&self.publisher, &mut row.publisher);
-        apply_text_change(&self.subtitle, &mut row.subtitle);
-
-        if let Some(value) = self.bpm {
-            row.bpm = value;
-        }
-
-        apply_text_change(&self.key, &mut row.key);
-        apply_text_change(&self.mood, &mut row.mood);
-        apply_text_change(&self.language, &mut row.language);
-        apply_text_change(&self.isrc, &mut row.isrc);
-        apply_text_change(&self.encoder_settings, &mut row.encoder_settings);
-        apply_text_change(&self.encoded_by, &mut row.encoded_by);
-        apply_text_change(&self.copyright, &mut row.copyright);
-    }
-}
+use crate::core::tags::{ArtworkChange, MetadataPatch, write_patch};
 
 #[derive(Debug, Clone)]
 struct SaveTarget {
     id: TrackId,
     path: PathBuf,
-    cached_row: TrackRow,
 }
 
 #[derive(Debug, Clone)]
@@ -209,7 +111,7 @@ pub(crate) fn save_inspector_to_file(state: &mut Sonora) -> Task<Message> {
     let mut targets: Vec<SaveTarget> = Vec::with_capacity(ids.len());
 
     for id in ids {
-        let row = match state.track_by_id(id).cloned() {
+        let row = match state.track_by_id(id) {
             Some(row) => row,
             None => {
                 state.status = format!("Track {id} is no longer available. Reload the library.");
@@ -220,7 +122,6 @@ pub(crate) fn save_inspector_to_file(state: &mut Sonora) -> Task<Message> {
         targets.push(SaveTarget {
             id,
             path: row.path.clone(),
-            cached_row: row,
         });
     }
 
@@ -254,7 +155,7 @@ pub(crate) fn save_completed(state: &mut Sonora, report: SaveReport) -> Task<Mes
         }
     }
 
-    apply_saved_artwork_to_cache(state, &report);
+    let reload_covers = apply_saved_artwork_to_cache(state, &report);
     state.rebuild_library_caches();
 
     let mut complete_count: usize = 0;
@@ -320,12 +221,12 @@ pub(crate) fn save_completed(state: &mut Sonora, report: SaveReport) -> Task<Mes
         state.status = status;
     }
 
-    Task::none()
+    reload_covers
 }
 
 fn run_save_job(
     targets: Vec<SaveTarget>,
-    patch: InspectorPatch,
+    patch: MetadataPatch,
     metadata_requested: bool,
     artwork: PendingArtwork,
 ) -> SaveReport {
@@ -359,59 +260,28 @@ fn run_save_job(
 
 fn save_one_file(
     target: SaveTarget,
-    patch: &InspectorPatch,
+    patch: &MetadataPatch,
     metadata_requested: bool,
     artwork: &PendingArtwork,
 ) -> SaveFileOutcome {
     let mut errors: Vec<String> = Vec::new();
 
-    let mut metadata_succeeded = false;
-    let mut artwork_succeeded = false;
+    // Stage all requested changes together so artwork cannot bypass a failed tag read.
+    let art = match artwork {
+        PendingArtwork::Unchanged => ArtworkChange::Unchanged,
+        PendingArtwork::Remove => ArtworkChange::Remove,
+        PendingArtwork::Replace { bytes, mime } => ArtworkChange::Replace { bytes, mime },
+    };
 
-    if metadata_requested {
-        let (mut current_row, tag_read_failed) =
-            crate::core::tags::read_track_row(target.path.clone());
-
-        if tag_read_failed {
-            current_row = target.cached_row.clone();
+    let saved = match write_patch(&target.path, patch, art) {
+        Ok(()) => true,
+        Err(error) => {
+            errors.push(error);
+            false
         }
-
-        current_row.id = Some(target.id);
-        patch.apply_to(&mut current_row);
-
-        match crate::core::tags::write_track_row(&current_row, true) {
-            Ok(()) => {
-                metadata_succeeded = true;
-            }
-            Err(error) => {
-                errors.push(format!("metadata write failed: {error}"));
-            }
-        }
-    }
-
-    match artwork {
-        PendingArtwork::Unchanged => {}
-
-        PendingArtwork::Remove => match crate::core::tags::remove_embedded_art(&target.path) {
-            Ok(_) => {
-                artwork_succeeded = true;
-            }
-            Err(error) => {
-                errors.push(format!("artwork removal failed: {error}"));
-            }
-        },
-
-        PendingArtwork::Replace { bytes, mime } => {
-            match crate::core::tags::set_embedded_art(&target.path, bytes, mime) {
-                Ok(()) => {
-                    artwork_succeeded = true;
-                }
-                Err(error) => {
-                    errors.push(format!("artwork replacement failed: {error}"));
-                }
-            }
-        }
-    }
+    };
+    let metadata_succeeded = saved && metadata_requested;
+    let artwork_succeeded = saved && artwork.is_requested();
 
     let artwork_attempted = artwork.is_requested();
     let any_change_reached_disk = metadata_succeeded || artwork_succeeded;
@@ -485,35 +355,37 @@ fn file_completed_without_error(file: &SaveFileOutcome) -> bool {
     metadata_complete && artwork_complete && file.refreshed_row.is_some() && file.errors.is_empty()
 }
 
-fn apply_saved_artwork_to_cache(state: &mut Sonora, report: &SaveReport) {
-    let successful_artwork_ids: Vec<TrackId> = report
-        .files
-        .iter()
-        .filter(|file| file.artwork_attempted && file.artwork_succeeded)
-        .map(|file| file.id)
-        .collect();
-
-    if successful_artwork_ids.is_empty() {
-        return;
-    }
-
-    match &report.artwork_action {
-        SavedArtworkAction::Unchanged => {}
-
-        SavedArtworkAction::Remove => {
-            for id in successful_artwork_ids {
-                state.cover_cache.remove(&id);
-            }
-        }
-
+/// Update previews only for files whose artwork changes succeeded.
+/// After front-cover removal, the reader may select another embedded picture.
+fn apply_saved_artwork_to_cache(state: &mut Sonora, report: &SaveReport) -> Task<Message> {
+    let mut tasks = Vec::new();
+    let preview = match &report.artwork_action {
+        SavedArtworkAction::Unchanged => return Task::none(),
         SavedArtworkAction::Replace { preview_bytes } => {
-            let preview = image::Handle::from_bytes(preview_bytes.clone());
+            Some(image::Handle::from_bytes(preview_bytes.clone()))
+        }
+        SavedArtworkAction::Remove => None,
+    };
 
-            for id in successful_artwork_ids {
-                state.cover_cache.insert(id, preview.clone());
+    for file in &report.files {
+        if !file.artwork_attempted || !file.artwork_succeeded {
+            continue;
+        }
+        if let Some(handle) = &preview {
+            state.cover_cache.insert(file.id, handle.clone());
+        } else {
+            state.cover_cache.remove(&file.id);
+            if file
+                .refreshed_row
+                .as_ref()
+                .is_none_or(|row| row.artwork_count > 0)
+            {
+                tasks.push(super::art::load_cover_for_track(file.id, file.path.clone()));
             }
         }
     }
+
+    Task::batch(tasks)
 }
 
 fn selected_ids_for_save(state: &Sonora) -> Vec<TrackId> {
@@ -531,8 +403,8 @@ fn selected_ids_for_save(state: &Sonora) -> Vec<TrackId> {
     ids
 }
 
-fn build_inspector_patch(state: &Sonora) -> Result<InspectorPatch, String> {
-    Ok(InspectorPatch {
+fn build_inspector_patch(state: &Sonora) -> Result<MetadataPatch, String> {
+    Ok(MetadataPatch {
         title: text_change(
             state,
             InspectorField::Title,
@@ -713,7 +585,7 @@ fn counter_change(
     field: InspectorField,
     input: &str,
     label: &str,
-) -> Result<Option<Option<CounterValue>>, String> {
+) -> Result<Option<Option<String>>, String> {
     if !state.inspector_touched_fields.contains(&field) {
         return Ok(None);
     }
@@ -734,14 +606,11 @@ fn counter_change(
         return Err(format!("Not saved: invalid {label}."));
     }
 
-    let numeric = trimmed
+    trimmed
         .parse::<u32>()
         .map_err(|_| format!("Not saved: invalid {label}."))?;
 
-    Ok(Some(Some(CounterValue {
-        text: trimmed.to_string(),
-        numeric,
-    })))
+    Ok(Some(Some(trimmed.to_owned())))
 }
 
 fn u32_change(
@@ -794,32 +663,4 @@ fn release_date_change(state: &Sonora) -> Result<Option<Option<String>>, String>
     parse_optional_release_date(trimmed)
         .map(Some)
         .map_err(|_| "Not saved: invalid Release Date.".to_string())
-}
-
-fn apply_text_change(change: &Option<Option<String>>, destination: &mut Option<String>) {
-    if let Some(value) = change {
-        *destination = value.clone();
-    }
-}
-
-fn apply_counter_change(
-    change: &Option<Option<CounterValue>>,
-    text_destination: &mut Option<String>,
-    numeric_destination: &mut Option<u32>,
-) {
-    let Some(change) = change else {
-        return;
-    };
-
-    match change {
-        Some(value) => {
-            *text_destination = Some(value.text.clone());
-            *numeric_destination = Some(value.numeric);
-        }
-
-        None => {
-            *text_destination = None;
-            *numeric_destination = None;
-        }
-    }
 }

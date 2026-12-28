@@ -23,10 +23,21 @@ const GROUPING_FRAME_ID: &str = "GRP1";
 const CONTENT_GROUP_FRAME_ID: &str = "TIT1";
 
 pub fn read_track_row(path: PathBuf) -> (TrackRow, bool) {
-    let audio = probe_audio_properties(&path).unwrap_or_default();
+    let probe = probe_audio_properties(&path);
+    let probe_ok = probe.is_ok();
+    let audio = probe.unwrap_or_default();
 
     match Tag::read_from_path(&path) {
         Ok(tag) => (build_row_from_tag(path, &tag, audio), false),
+        // A valid MP3 without ID3v2 metadata is a successful scan.
+        Err(e)
+            if matches!(&e.kind, id3::ErrorKind::NoTag)
+                && e.partial_tag.is_none()
+                && probe_ok
+                && super::write::starts_with_audio(&path) =>
+        {
+            (build_probe_only_row(path, audio), false)
+        }
         Err(_) => (build_probe_only_row(path, audio), true),
     }
 }

@@ -1,11 +1,10 @@
 //! core/tags/mod.rs
 //!
-//! Metadata IO boundary (tag read/write + art helpers).
-//! - 'read_track_row(path) -> (TrackRow, failed)'
-//! - 'write_track_row(row, write_extended) -> Result<(), String>'
-//! - embedded artwork read/write/remove helpers
-//! - crate-visible release-date helpers re-exported for higher layers that need
-//!   the same normalization rules as the tag backend
+//! Metadata IO boundary (tag reading, patch writing and artwork helpers).
+//! - 'read_track_row(path)' returns a 'TrackRow' and a read failure flag.
+//! - 'read_embedded_art(path)' prefers the front cover for display.
+//! - 'write_patch(path, patch, art)' stages metadata and front-cover edits together.
+//! - Release-date helpers share normalization rules with higher layers.
 //!
 //! Current implementation is ID3-only.
 //! The rest of the app should treat this module as the metadata backend so
@@ -16,8 +15,7 @@ mod read;
 mod util;
 mod write;
 
-pub use art::{read_embedded_art, remove_embedded_art, set_embedded_art};
+pub use art::read_embedded_art;
 pub use read::read_track_row;
-pub use write::write_track_row;
-
 pub(crate) use util::{extract_year_from_release_date, normalize_release_date};
+pub(crate) use write::{ArtworkChange, MetadataPatch, write_patch};
