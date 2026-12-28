@@ -179,7 +179,7 @@ fn build_selection_info_section(state: &Sonora) -> Column<'_, Message> {
 
     let Some(primary) = rows.first() else {
         return iced::widget::column![
-            section_title("Tag Inspector"),
+            section_title("Tag editor"),
             text("No selection.").size(12).color(SECONDARY_TEXT),
         ]
         .spacing(8);
@@ -220,7 +220,7 @@ fn build_selection_info_section(state: &Sonora) -> Column<'_, Message> {
     );
 
     iced::widget::column![
-        section_title("Tag Inspector"),
+        section_title("Tag editor"),
         text(format!("Selected files: {selection_count}"))
             .size(12)
             .color(SECONDARY_TEXT),
@@ -565,7 +565,7 @@ fn build_actions_section(state: &Sonora) -> Column<'_, Message> {
     let close_label = if state.inspector_dirty {
         "Cancel edits"
     } else {
-        "Close inspector"
+        "Close editor"
     };
 
     let close_button = if state.scanning {
@@ -594,7 +594,7 @@ pub(crate) fn build_inspector_panel(state: &Sonora) -> iced::widget::Container<'
     if !state.has_selection() {
         return container(
             iced::widget::column![
-                text("Tag Inspector").size(18),
+                text("Tag editor").size(18),
                 text("Select one or more tracks (center panel).").color(SECONDARY_TEXT),
             ]
             .spacing(8),

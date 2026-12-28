@@ -2,7 +2,7 @@
 //!
 //! Writes Sonora-managed metadata and artwork into an MP3 ID3 tag.
 //!
-//! - Apply only the fields requested by the inspector.
+//! - Apply only the fields requested by the editor.
 //! - Copy untouched ID3v2.3 and ID3v2.4 frames verbatim.
 //! - Replace or remove only a uniquely identified front cover.
 //! - Reject unsupported layouts before replacing the original file.
