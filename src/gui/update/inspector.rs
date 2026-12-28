@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use iced::Task;
 
-use super::super::state::{InspectorDraft, InspectorField, Message, Sonora};
+use super::super::state::{InspectorDraft, InspectorField, Message, Sonora, rating_stars};
 use super::super::util::filename_stem;
 use super::art::reset_inspector_artwork_state;
 use crate::core::types::TrackId;
@@ -76,6 +76,7 @@ fn set_inspector_field(state: &mut Sonora, field: InspectorField, value: String)
         InspectorField::EncoderSettings => state.inspector.encoder_settings = value,
         InspectorField::EncodedBy => state.inspector.encoded_by = value,
         InspectorField::Subtitle => state.inspector.subtitle = value,
+        InspectorField::Rating => state.inspector.rating = value,
         InspectorField::Bpm => state.inspector.bpm = value,
         InspectorField::Key => state.inspector.key = value,
         InspectorField::Mood => state.inspector.mood = value,
@@ -279,6 +280,12 @@ pub(crate) fn load_inspector_from_selection(state: &mut Sonora) {
         .map(|&index| opt_str(&state.tracks[index].subtitle))
         .collect();
 
+    // Compare displayed stars. Preserve the original bytes on untouched tracks.
+    let ratings: Vec<String> = indices
+        .iter()
+        .map(|&index| rating_stars(state.tracks[index].rating).to_string())
+        .collect();
+
     let bpms: Vec<String> = indices
         .iter()
         .map(|&index| opt_u32(state.tracks[index].bpm))
@@ -473,6 +480,13 @@ pub(crate) fn load_inspector_from_selection(state: &mut Sonora) {
         &mut mixed_map,
         InspectorField::Subtitle,
         subtitles,
+    );
+
+    apply_field(
+        &mut state.inspector.rating,
+        &mut mixed_map,
+        InspectorField::Rating,
+        ratings,
     );
 
     apply_field(

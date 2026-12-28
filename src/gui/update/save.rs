@@ -20,8 +20,8 @@ use iced::Task;
 use iced::widget::image;
 
 use super::super::state::{
-    ArtworkEdit, InspectorField, Message, SaveFileOutcome, SaveReport, SavedArtworkAction, Sonora,
-    is_mixed_display_value,
+    ArtworkEdit, InspectorField, Message, RATING_BYTES, SaveFileOutcome, SaveReport,
+    SavedArtworkAction, Sonora, is_mixed_display_value,
 };
 use super::super::util::{parse_optional_release_date, parse_optional_u32};
 use super::inspector::load_inspector_from_selection;
@@ -524,6 +524,7 @@ fn build_inspector_patch(state: &Sonora) -> Result<MetadataPatch, String> {
             &state.inspector.subtitle,
             "Subtitle",
         )?,
+        rating: rating_change(state)?,
         bpm: u32_change(state, InspectorField::Bpm, &state.inspector.bpm, "BPM")?,
         key: text_change(state, InspectorField::Key, &state.inspector.key, "Key")?,
         mood: text_change(state, InspectorField::Mood, &state.inspector.mood, "Mood")?,
@@ -553,6 +554,25 @@ fn build_inspector_patch(state: &Sonora) -> Result<MetadataPatch, String> {
             "Copyright",
         )?,
     })
+}
+
+/// A deliberate Clear writes zero. An untouched mixed selection writes nothing.
+fn rating_change(state: &Sonora) -> Result<Option<u8>, String> {
+    if !state
+        .inspector_touched_fields
+        .contains(&InspectorField::Rating)
+    {
+        return Ok(None);
+    }
+
+    state
+        .inspector
+        .rating
+        .parse::<usize>()
+        .ok()
+        .and_then(|stars| RATING_BYTES.get(stars).copied())
+        .map(Some)
+        .ok_or_else(|| "Choose a rating from 1 to 5 stars or Clear.".to_string())
 }
 
 fn text_change(

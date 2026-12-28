@@ -12,7 +12,7 @@ use super::super::state::{
     ArtworkEdit, InspectorField as Field, Message, Sonora, mixed_display_string,
 };
 use super::constants::LABEL_W;
-use super::style::{sonora_button, sonora_button_muted, sonora_input};
+use super::style::{sonora_button, sonora_button_muted, sonora_button_selected, sonora_input};
 use super::widgets::{cover_thumb, fmt_duration};
 use crate::core::types::TrackRow;
 use crate::gui::util::{fmt_bitrate_kbps, fmt_channels, fmt_sample_rate_hz};
@@ -125,6 +125,52 @@ fn mixed_or_value<T: PartialEq + Copy>(
     }
 }
 
+/// Use the normal inspector draft so ratings can be saved or discarded with other edits.
+/// The numeric label remains visible even if the system lacks a star glyph.
+fn rating_controls(state: &Sonora) -> Column<'_, Message> {
+    let mixed = is_mixed(state, Field::Rating);
+    let stars = state.inspector.rating.parse::<u8>().unwrap_or(0);
+    let label = if mixed {
+        "Rating (mixed)".to_owned()
+    } else if stars == 0 {
+        "Unrated".to_owned()
+    } else {
+        format!("Rating {stars}/5")
+    };
+
+    let mut controls: Row<'_, Message> = Row::new().spacing(4);
+    for level in 1u8..=5 {
+        let filled = !mixed && level <= stars;
+        let glyph = text(if filled { "★" } else { "☆" })
+            .shaping(iced::widget::text::Shaping::Advanced)
+            .size(18)
+            .color(if filled { MIXED_TEAL } else { SECONDARY_TEXT });
+        let mut star = button(glyph).padding([3, 6]);
+        star = if filled {
+            star.style(sonora_button_selected)
+        } else {
+            star.style(sonora_button_muted)
+        };
+        if !state.scanning && !state.saving {
+            star = star.on_press(Message::InspectorChanged(Field::Rating, level.to_string()));
+        }
+        controls = controls.push(star);
+    }
+
+    let mut clear = button(button_text("Clear")).style(sonora_button_muted);
+    if !state.scanning && !state.saving && (mixed || stars != 0) {
+        clear = clear.on_press(Message::InspectorChanged(Field::Rating, "0".into()));
+    }
+
+    iced::widget::column![
+        text(label)
+            .size(13)
+            .color(if mixed { MIXED_TEAL } else { BUTTON_TEXT }),
+        controls.push(clear),
+    ]
+    .spacing(4)
+}
+
 fn build_selection_info_section(state: &Sonora) -> Column<'_, Message> {
     let rows = selected_rows(state);
 
@@ -160,16 +206,7 @@ fn build_selection_info_section(state: &Sonora) -> Column<'_, Message> {
     );
 
     let library_line = format!(
-        "Rating: {} | Plays: {}",
-        mixed_or_value(
-            &rows,
-            |track| track.rating,
-            |value| {
-                value
-                    .map(|number| number.to_string())
-                    .unwrap_or_else(|| "-".to_string())
-            }
-        ),
+        "Plays: {}",
         mixed_or_value(
             &rows,
             |track| track.play_count,
@@ -189,6 +226,7 @@ fn build_selection_info_section(state: &Sonora) -> Column<'_, Message> {
         text(format!("File Path: {path_line}")).size(12),
         text(technical_line).size(12).color(SECONDARY_TEXT),
         text(library_line).size(12).color(SECONDARY_TEXT),
+        rating_controls(state),
     ]
     .spacing(6)
 }

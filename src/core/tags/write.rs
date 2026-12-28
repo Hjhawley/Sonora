@@ -11,7 +11,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use id3::frame::{Comment, Content, Lyrics, Picture, PictureType};
+use id3::frame::{Comment, Content, Lyrics, Picture, PictureType, Popularimeter};
 use id3::{Frame, Tag, TagLike, Version};
 
 /// None leaves a field alone. Some(None) clears it. Some(Some(value)) sets it.
@@ -43,6 +43,9 @@ pub(crate) struct MetadataPatch {
     pub publisher: Option<Option<String>>,
     pub subtitle: Option<Option<String>>,
     pub bpm: Option<Option<u32>>,
+
+    /// None preserves the raw POPM frame. Some(0) clears only the rating.
+    pub rating: Option<u8>,
     pub key: Option<Option<String>>,
     pub mood: Option<Option<String>>,
     pub language: Option<Option<String>>,
@@ -239,12 +242,69 @@ impl Editor {
                 "{id} needs a number. Set it or clear the total too."
             ));
         }
-        let value = if t.is_empty() {
-            n.to_owned()
-        } else {
-            format!("{n}/{t}")
-        };
+        // Preserve the original counter formatting and append the total when present.
+        let mut value = n.to_owned();
+
+        if !t.is_empty() {
+            value.push('/');
+            value.push_str(t);
+        }
         self.text(id, (!value.is_empty()).then_some(value.as_str()))
+    }
+
+    /// Change only the POPM rating byte. The owner and variable-width play
+    /// counter must survive, including leading zeroes and absent counters.
+    fn apply_rating(&mut self, rating: u8) -> Result<(), String> {
+        let mut frames = self.frames.iter_mut().filter(|raw| &raw[..4] == b"POPM");
+        if let Some(raw) = frames.next() {
+            if frames.next().is_some() {
+                return Err(
+                    "Multiple POPM frames. Sonora cannot safely choose a rating owner.".into(),
+                );
+            }
+            if raw[8..10] != [0, 0] {
+                return Err("Refusing to change a flagged POPM frame".into());
+            }
+
+            // A null-terminated Latin-1 owner precedes the single rating byte.
+            let end = raw[10..]
+                .iter()
+                .position(|&byte| byte == 0)
+                .ok_or_else(|| "Missing POPM owner terminator".to_string())?;
+            let slot = raw
+                .get_mut(11 + end)
+                .ok_or_else(|| "Missing POPM rating byte".to_string())?;
+            *slot = rating;
+            return Ok(());
+        }
+
+        // Clearing an unrated track must not create a new frame.
+        if rating == 0 {
+            return Ok(());
+        }
+
+        // Sonora reads the POPM counter before PCNT. Carry over an existing
+        // standalone count when introducing POPM so Plays stays consistent.
+        let mut counts = self.frames.iter().filter(|raw| &raw[..4] == b"PCNT");
+        let counter = if let Some(raw) = counts.next() {
+            if counts.next().is_some() || raw[8..10] != [0, 0] || raw.len() > 18 {
+                return Err("Cannot safely copy the existing PCNT play count".into());
+            }
+            raw[10..]
+                .iter()
+                .fold(0u64, |n, byte| (n << 8) | u64::from(*byte))
+        } else {
+            0
+        };
+
+        let popm = Popularimeter {
+            user: "Sonora".to_owned(),
+            rating,
+            counter,
+        };
+        let frame = self.encode(Frame::with_content("POPM", Content::Popularimeter(popm)))?;
+        self.frames.push(frame);
+        Ok(())
     }
 
     fn apply(&mut self, p: &MetadataPatch, art: ArtworkChange<'_>) -> Result<(), String> {
@@ -276,6 +336,9 @@ impl Editor {
         }
         self.counter("TRCK", &p.track_no, &p.track_total)?;
         self.counter("TPOS", &p.disc_no, &p.disc_total)?;
+        if let Some(rating) = p.rating {
+            self.apply_rating(rating)?;
+        }
         if let Some(bpm) = p.bpm {
             self.text("TBPM", bpm.map(|n| n.to_string()).as_deref())?;
         }
@@ -750,5 +813,85 @@ mod tests {
         let edited = Editor::parse(&output).unwrap();
         assert_eq!(edited.frames[0], a);
         assert_eq!(edited.frames[1], b);
+    }
+
+    fn rate(source: &[u8], rating: u8) -> Result<Vec<u8>, String> {
+        let patch = MetadataPatch {
+            rating: Some(rating),
+            ..Default::default()
+        };
+        revised_tag(source, &patch, ArtworkChange::Unchanged)
+    }
+
+    #[test]
+    fn writes_ratings_in_both_supported_versions() {
+        for version in [Version::Id3v23, Version::Id3v24] {
+            for value in [1, 64, 128, 196, 255] {
+                let bytes = rate(&fixture(version), value).unwrap();
+                let edited = Editor::parse(&bytes).unwrap();
+                assert_eq!(edited.version, version);
+                let Content::Popularimeter(popm) = edited.tag.get("POPM").unwrap().content() else {
+                    panic!("Expected a POPM frame");
+                };
+                assert_eq!(popm.user, "Sonora");
+                assert_eq!(popm.rating, value);
+            }
+        }
+    }
+
+    #[test]
+    fn changing_and_clearing_rating_preserves_owner_and_count_bytes() {
+        let raw = b"POPM\x00\x00\x00\x0b\x00\x00owner\x00\x40\x00\x00\x01\x23";
+        let source = wrap(Version::Id3v24, raw).unwrap();
+        for rating in [196, 0] {
+            let mut expected = source.clone();
+            expected[26] = rating;
+            assert_eq!(rate(&source, rating).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn clearing_an_absent_rating_leaves_tag_unchanged() {
+        let source = fixture(Version::Id3v23);
+        assert_eq!(rate(&source, 0).unwrap(), source);
+        assert!(rate(&[], 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn first_rating_preserves_standalone_play_count() {
+        let raw = b"PCNT\x00\x00\x00\x04\x00\x00\x00\x00\x01\x23";
+        let source = wrap(Version::Id3v24, raw).unwrap();
+        let bytes = rate(&source, 255).unwrap();
+        let edited = Editor::parse(&bytes).unwrap();
+        assert_eq!(edited.frames[0].as_slice(), &raw[..]);
+        let Content::Popularimeter(popm) = edited.tag.get("POPM").unwrap().content() else {
+            panic!("Expected a POPM frame");
+        };
+        assert_eq!(popm.counter, 291);
+    }
+
+    #[test]
+    fn multiple_owners_only_block_rating_edits() {
+        let mut editor = Editor::parse(&[]).unwrap();
+        for owner in ["A", "B"] {
+            let data = Popularimeter {
+                user: owner.into(),
+                rating: 64,
+                counter: 7,
+            };
+            let frame = editor
+                .encode(Frame::with_content("POPM", Content::Popularimeter(data)))
+                .unwrap();
+            editor.frames.push(frame);
+        }
+        let source = wrap(editor.version, &editor.frames.concat()).unwrap();
+        assert!(rate(&source, 128).is_err());
+        let patch = MetadataPatch {
+            title: Some(Some("Title".into())),
+            ..Default::default()
+        };
+        let output = revised_tag(&source, &patch, ArtworkChange::Unchanged).unwrap();
+        let updated = Editor::parse(&output).unwrap();
+        assert_eq!(&updated.frames[..2], editor.frames.as_slice());
     }
 }

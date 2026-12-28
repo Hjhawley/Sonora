@@ -186,36 +186,29 @@ fn preferred_start_track_id(state: &mut Sonora) -> Option<TrackId> {
     ids.first().copied()
 }
 
+/// Pick the successor in the active playback order. A repeated track gets a
+/// fresh engine playback ID even when the file path stays the same.
+fn queue_successor(
+    ids: &[TrackId],
+    anchor: Option<TrackId>,
+    repeat: RepeatMode,
+) -> Option<TrackId> {
+    let first = ids.first().copied()?;
+    let Some(index) = anchor.and_then(|id| ids.iter().position(|&item| item == id)) else {
+        return Some(first);
+    };
+
+    match repeat {
+        RepeatMode::One => Some(ids[index]),
+        RepeatMode::All => Some(ids.get(index + 1).copied().unwrap_or(first)),
+        RepeatMode::Off => ids.get(index + 1).copied(),
+    }
+}
+
 fn next_track_id(state: &mut Sonora) -> Option<TrackId> {
     let ids = playback_ids(state);
-    if ids.is_empty() {
-        return None;
-    }
-
-    if state.repeat_mode == RepeatMode::One {
-        return state
-            .now_playing
-            .or(state.selected_track)
-            .filter(|id| ids.contains(id))
-            .or_else(|| ids.first().copied());
-    }
-
-    let anchor_id = state.now_playing.or(state.selected_track);
-    let Some(anchor_id) = anchor_id else {
-        return ids.first().copied();
-    };
-
-    let Some(cur_idx) = ids.iter().position(|&id| id == anchor_id) else {
-        return ids.first().copied();
-    };
-
-    if cur_idx + 1 < ids.len() {
-        Some(ids[cur_idx + 1])
-    } else if state.repeat_mode == RepeatMode::All {
-        ids.first().copied()
-    } else {
-        None
-    }
+    let anchor = state.now_playing.or(state.selected_track);
+    queue_successor(&ids, anchor, state.repeat_mode)
 }
 
 fn prev_track_id(state: &mut Sonora) -> Option<TrackId> {
@@ -286,18 +279,18 @@ fn track_id_by_path(state: &Sonora, path: &Path) -> Option<TrackId> {
         .and_then(|t| t.id)
 }
 
-fn refresh_next_queue_hint(state: &mut Sonora) {
-    let Some(current_id) = state.now_playing else {
+pub(super) fn refresh_next_queue_hint(state: &mut Sonora) {
+    if state.now_playing.is_none() {
         // Do not prime the engine when nothing is actively loaded.
         // Queue hints are only valid once playback has been seeded through a real play path.
         if let Some(controller) = &state.playback {
             controller.send(PlayerCommand::ClearQueue);
         }
         return;
-    };
+    }
 
+    // Repeat One and a one-track Repeat All queue both need the current file again.
     let next_path = next_track_id(state)
-        .filter(|next_id| *next_id != current_id)
         .and_then(|next_id| state.track_by_id(next_id))
         .map(|row| row.path.clone());
 
@@ -377,11 +370,14 @@ pub(crate) fn drain_events(state: &mut Sonora) -> Task<Message> {
         }
     }
 
+    // Apply events in arrival order, then let Iced run their follow-up tasks.
+    // A Started event can request artwork for the next gapless track.
+    let mut tasks = Vec::new();
     for ev in drained {
-        let _ = handle_event(state, ev);
+        tasks.push(handle_event(state, ev));
     }
 
-    Task::none()
+    Task::batch(tasks)
 }
 
 pub(crate) fn play_track(state: &mut Sonora, id: TrackId) -> Task<Message> {
@@ -731,4 +727,52 @@ pub(crate) fn handle_event(state: &mut Sonora, event: PlayerEvent) -> Task<Messa
     }
 
     Task::none()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeat_one_queues_the_current_track() {
+        let ids = [TrackId(1), TrackId(2)];
+        assert_eq!(
+            queue_successor(&ids, Some(ids[0]), RepeatMode::One),
+            Some(ids[0])
+        );
+    }
+
+    #[test]
+    fn repeat_all_wraps_single_and_multi_track_queues() {
+        let ids = [TrackId(2), TrackId(1)];
+        assert_eq!(
+            queue_successor(&ids[..1], Some(ids[0]), RepeatMode::All),
+            Some(ids[0])
+        );
+        assert_eq!(
+            queue_successor(&ids, Some(ids[1]), RepeatMode::All),
+            Some(ids[0])
+        );
+    }
+
+    #[test]
+    fn repeat_off_advances_then_stops() {
+        let ids = [TrackId(7), TrackId(3)];
+        assert_eq!(
+            queue_successor(&ids, Some(ids[0]), RepeatMode::Off),
+            Some(ids[1])
+        );
+        assert_eq!(queue_successor(&ids, Some(ids[1]), RepeatMode::Off), None);
+    }
+
+    #[test]
+    fn empty_queue_stops_and_missing_anchor_uses_first_track() {
+        for mode in [RepeatMode::Off, RepeatMode::All, RepeatMode::One] {
+            assert_eq!(queue_successor(&[], None, mode), None);
+            assert_eq!(
+                queue_successor(&[TrackId(7)], Some(TrackId(8)), mode),
+                Some(TrackId(7))
+            );
+        }
+    }
 }

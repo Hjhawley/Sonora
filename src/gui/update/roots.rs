@@ -13,8 +13,9 @@ use rfd::FileDialog;
 
 use crate::core;
 
-use super::super::state::{LibraryScope, Message, Sonora};
-use super::selection::clear_selection_and_inspector;
+use super::super::state::{Message, Sonora, ViewMode};
+use super::playback;
+use super::selection::{clear_selection_and_inspector, preload_album_covers};
 use super::util::spawn_blocking;
 
 pub(crate) fn root_input_changed(state: &mut Sonora, value: String) -> Task<Message> {
@@ -144,81 +145,91 @@ fn paths_equal_for_platform(left: &Path, right: &Path) -> bool {
     left == right
 }
 
+/// Remove one configured folder. The database decides which tracks still
+/// belong to another root, even when the folder is currently offline.
 pub(crate) fn remove_root(state: &mut Sonora, index: usize) -> Task<Message> {
     if state.scanning || state.saving {
         return Task::none();
     }
 
-    if index >= state.roots.len() {
+    let Some(removed) = state.roots.get(index).cloned() else {
+        return Task::none();
+    };
+
+    // Removing a folder can invalidate the current editing targets.
+    if state.inspector_dirty {
+        state.status = "Save or discard inspector edits before removing a folder.".into();
         return Task::none();
     }
 
-    let removed = state.roots[index].clone();
+    // Leave all GUI state intact if the transaction fails.
+    let result = core::db::default_db_path()
+        .and_then(|path| core::db::Db::open(&path))
+        .and_then(|db| db.remove_root(&removed));
 
-    let result = (|| -> Result<usize, String> {
-        let db_path = core::db::default_db_path()?;
-        let db = core::db::Db::open(&db_path)?;
-
-        db.remove_root(&removed)?;
-        let remaining_roots = db.load_roots()?;
-        let deleted = db.delete_uncovered_tracks_under_root(&removed, &remaining_roots)?;
-
-        Ok(deleted)
-    })();
-
-    match result {
-        Ok(deleted_count) => {
-            state.roots.remove(index);
-
-            let reload = match state.library_scope {
-                LibraryScope::Library => core::load_visible_tracks_from_db(),
-                LibraryScope::Hidden => core::load_hidden_tracks_from_db(),
-                LibraryScope::Missing => core::load_missing_tracks_from_db(),
-            };
-
-            match reload {
-                Ok((rows, failures)) => {
-                    state.tracks = rows;
-                    state.rebuild_library_derived_state();
-                    clear_selection_and_inspector(state);
-
-                    let record_suffix = match deleted_count {
-                        1 => "",
-                        _ => "s",
-                    };
-
-                    let mut status = format!(
-                        "Removed folder: {} (removed {} uncovered track record{}",
-                        removed.display(),
-                        deleted_count,
-                        record_suffix
-                    );
-
-                    if failures > 0 {
-                        status.push_str(&format!(
-                            ", reloaded with {failures} tag read failure{}",
-                            if failures == 1 { "" } else { "s" }
-                        ));
-                    }
-
-                    status.push(')');
-                    state.status = status;
-                }
-                Err(error) => {
-                    clear_selection_and_inspector(state);
-                    state.status = format!(
-                        "Removed folder: {} (removed {} uncovered track record{}), but reload failed: {error}",
-                        removed.display(),
-                        deleted_count,
-                        if deleted_count == 1 { "" } else { "s" }
-                    );
-                }
-            }
-        }
+    let (mut remaining, deleted) = match result {
+        Ok(result) => result,
         Err(error) => {
             state.status = format!("Could not remove folder: {error}");
+            return Task::none();
         }
+    };
+
+    remaining.sort();
+    state.roots = remaining;
+    let count = deleted.len();
+    state.status = format!(
+        "Removed folder: {} (removed {count} track record{})",
+        removed.display(),
+        if count == 1 { "" } else { "s" }
+    );
+
+    // A parent folder may still cover every track. Keep the current selection
+    // and playback position if the dataset did not change.
+    if deleted.is_empty() {
+        return Task::none();
     }
 
-    Task::none()
+    // The deleted ID set spans Library, Hidden and Missing. Filter the active
+    // scope in memory and evict cached artwork even for other scopes.
+    state.cover_cache.retain(|id, _| !deleted.contains(id));
+    let old_len = state.tracks.len();
+    state
+        .tracks
+        .retain(|row| !row.id.is_some_and(|id| deleted.contains(&id)));
+    let rows_changed = old_len != state.tracks.len();
+
+    if rows_changed {
+        // Clear the inspector only if its selection lost a track.
+        if state.selected_track.is_some_and(|id| deleted.contains(&id))
+            || state.selected_tracks.iter().any(|id| deleted.contains(id))
+        {
+            clear_selection_and_inspector(state);
+        }
+
+        state.last_clicked_track = None;
+        state.last_album_press = None;
+        state.tracks_scroll_offset_y = 0.0;
+
+        // Rebuild row indices, albums, shuffle order, normalized search rows,
+        // sorted Track View IDs and the search-independent playback queue.
+        state.rebuild_library_caches();
+    }
+
+    let transport = match state.now_playing {
+        Some(id) if deleted.contains(&id) => playback::stop(state),
+        Some(_) if rows_changed => {
+            // Discard any preloaded successor that just left the library.
+            playback::refresh_next_queue_hint(state);
+            Task::none()
+        }
+        _ => Task::none(),
+    };
+
+    // A surviving album may now use a different representative track.
+    if rows_changed && state.view_mode == ViewMode::Albums {
+        return Task::batch([transport, preload_album_covers(state)]);
+    }
+
+    transport
 }

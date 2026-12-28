@@ -5,6 +5,7 @@
 //! Removing a root and deleting tracks that are no longer covered by any
 //! enabled root happen in one SQLite transaction.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, params};
@@ -35,13 +36,12 @@ impl Db {
         Ok(())
     }
 
-    /// Remove a configured root and atomically delete only the tracks that:
-    /// - are beneath the removed root, and
-    /// - are not beneath any remaining enabled root.
+    /// Remove a configured root and atomically delete only tracks beneath it
+    /// that no remaining enabled root covers. No filesystem entries are changed.
     ///
-    /// The signature remains 'Result<(), String>' so existing callers do not
-    /// need to consume a cleanup count.
-    pub fn remove_root(&self, root: &Path) -> Result<(), String> {
+    /// Return the surviving roots and the exact deleted IDs after commit. The
+    /// GUI uses the same IDs for its count, cached rows and playback state.
+    pub fn remove_root(&self, root: &Path) -> Result<(Vec<PathBuf>, HashSet<TrackId>), String> {
         let root_text = path_to_db_text(root)?;
         let tx = self
             .conn
@@ -55,38 +55,16 @@ impl Db {
             )
             .map_err(|e| e.to_string())?;
 
-        if removed > 0 {
-            let remaining_roots = load_enabled_roots(&tx)?;
-
-            delete_uncovered_tracks(&tx, root, &remaining_roots)?;
-        }
-
-        tx.commit().map_err(|e| e.to_string())?;
-
-        Ok(())
-    }
-
-    /// Compatibility helper for older callers that explicitly perform cleanup
-    /// after removing a root.
-    ///
-    /// 'remove_root' now performs this cleanup atomically itself, so new code
-    /// should not need to call this method. Calling it afterward is harmless
-    /// and will ordinarily return zero.
-    pub fn delete_uncovered_tracks_under_root(
-        &self,
-        removed_root: &Path,
-        remaining_roots: &[PathBuf],
-    ) -> Result<usize, String> {
-        let tx = self
-            .conn
-            .unchecked_transaction()
-            .map_err(|e| e.to_string())?;
-
-        let deleted = delete_uncovered_tracks(&tx, removed_root, remaining_roots)?;
+        let remaining = load_enabled_roots(&tx)?;
+        let deleted = if removed == 0 {
+            // A repeated request must never delete unrelated cached records.
+            HashSet::new()
+        } else {
+            delete_uncovered_tracks(&tx, root, &remaining)?
+        };
 
         tx.commit().map_err(|e| e.to_string())?;
-
-        Ok(deleted)
+        Ok((remaining, deleted))
     }
 }
 
@@ -118,11 +96,13 @@ fn load_enabled_roots(conn: &Connection) -> Result<Vec<PathBuf>, String> {
     Ok(roots)
 }
 
+/// Use path components, like the scanner, so 'Music' never matches 'Music2'.
+/// Finish reading the table before issuing any deletes on this connection.
 fn delete_uncovered_tracks(
     conn: &Connection,
     removed_root: &Path,
     remaining_roots: &[PathBuf],
-) -> Result<usize, String> {
+) -> Result<HashSet<TrackId>, String> {
     let mut ids_to_delete = Vec::new();
 
     {
@@ -154,16 +134,112 @@ fn delete_uncovered_tracks(
     }
 
     if ids_to_delete.is_empty() {
-        return Ok(0);
+        return Ok(HashSet::new());
     }
 
     let mut delete = conn
         .prepare("DELETE FROM tracks WHERE id = ?1")
         .map_err(|e| e.to_string())?;
 
-    for id in &ids_to_delete {
-        delete.execute(params![id.0]).map_err(|e| e.to_string())?;
+    let mut deleted = HashSet::with_capacity(ids_to_delete.len());
+    for id in ids_to_delete {
+        let count = delete.execute(params![id.0]).map_err(|e| e.to_string())?;
+        if count != 1 {
+            return Err(format!("Could not remove track record {id}"));
+        }
+        deleted.insert(id);
     }
 
-    Ok(ids_to_delete.len())
+    Ok(deleted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Use the real schema in memory. No music files or user database are opened.
+    fn fixture() -> Db {
+        let db = Db::open(Path::new(":memory:")).unwrap();
+        db.add_root(Path::new("Music")).unwrap();
+        db.add_root(Path::new("Music/Albums")).unwrap();
+        db.conn
+            .execute_batch(
+                "INSERT INTO tracks(id, path, present, hidden) VALUES
+                (1, 'Music/a.mp3', 1, 0),
+                (2, 'Music/Albums/b.mp3', 1, 0),
+                (3, 'Music/hidden.mp3', 1, 1),
+                (4, 'Music/missing.mp3', 0, 0),
+                (5, 'Music2/c.mp3', 1, 0);",
+            )
+            .unwrap();
+        db
+    }
+
+    fn ids(db: &Db) -> Vec<i64> {
+        let mut stmt = db
+            .conn
+            .prepare("SELECT id FROM tracks ORDER BY id")
+            .unwrap();
+        let rows = stmt.query_map([], |row| row.get::<_, i64>(0)).unwrap();
+        rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+    }
+
+    #[test]
+    fn parent_removal_preserves_child_and_similar_sibling() {
+        let db = fixture();
+        let (remaining, deleted) = db.remove_root(Path::new("Music")).unwrap();
+        assert_eq!(remaining, vec![PathBuf::from("Music/Albums")]);
+        assert_eq!(deleted, HashSet::from([TrackId(1), TrackId(3), TrackId(4)]));
+        assert_eq!(ids(&db), vec![2, 5]);
+    }
+
+    #[test]
+    fn removing_a_covered_child_deletes_nothing() {
+        let db = fixture();
+        let (_, deleted) = db.remove_root(Path::new("Music/Albums")).unwrap();
+        assert!(deleted.is_empty());
+        assert_eq!(ids(&db), vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn last_root_removal_and_retry_report_exact_counts() {
+        let db = fixture();
+        db.remove_root(Path::new("Music/Albums")).unwrap();
+        let (remaining, deleted) = db.remove_root(Path::new("Music")).unwrap();
+        assert!(remaining.is_empty());
+        assert_eq!(deleted.len(), 4);
+        let (_, repeated) = db.remove_root(Path::new("Music")).unwrap();
+        assert!(repeated.is_empty());
+        assert_eq!(ids(&db), vec![5]);
+    }
+
+    #[test]
+    fn disabled_roots_do_not_protect_tracks() {
+        let db = fixture();
+        db.conn
+            .execute(
+                "UPDATE library_roots SET enabled = 0 WHERE path = 'Music/Albums'",
+                [],
+            )
+            .unwrap();
+        let (remaining, deleted) = db.remove_root(Path::new("Music")).unwrap();
+        assert!(remaining.is_empty());
+        assert_eq!(deleted.len(), 4);
+        assert_eq!(ids(&db), vec![5]);
+    }
+
+    #[test]
+    fn cleanup_failure_rolls_back_root_and_tracks() {
+        let db = fixture();
+        let before = db.load_roots().unwrap();
+        db.conn
+            .execute_batch(
+                "CREATE TRIGGER reject_delete BEFORE DELETE ON tracks
+             WHEN OLD.id = 4 BEGIN SELECT RAISE(ABORT, 'test failure'); END;",
+            )
+            .unwrap();
+        assert!(db.remove_root(Path::new("Music")).is_err());
+        assert_eq!(db.load_roots().unwrap(), before);
+        assert_eq!(ids(&db), vec![1, 2, 3, 4, 5]);
+    }
 }

@@ -120,6 +120,22 @@ pub(crate) enum AlbumPressTarget {
     Track(AlbumKey, TrackId),
 }
 
+/// Sonora's five-star scale from issue #6. Zero means unrated.
+pub(crate) const RATING_BYTES: [u8; 6] = [0, 1, 64, 128, 196, 255];
+
+/// Display the closest nonzero star for ratings written by other players.
+/// This conversion is display-only until the user explicitly chooses a rating.
+pub(crate) fn rating_stars(raw: Option<u8>) -> u8 {
+    let value = raw.unwrap_or(0);
+    if value == 0 {
+        return 0;
+    }
+
+    (1u8..=5)
+        .min_by_key(|&stars| RATING_BYTES[usize::from(stars)].abs_diff(value))
+        .unwrap_or(1)
+}
+
 /// Draft editable metadata (strings so the user can type anything).
 /// Mixed-state is tracked separately in `Sonora::inspector_mixed`.
 /// When a field is mixed, the draft typically contains `MIXED_SENTINEL` for display.
@@ -150,6 +166,9 @@ pub(crate) struct InspectorDraft {
     pub publisher: String,
     pub subtitle: String,
     pub bpm: String,
+
+    /// Inspector stars (0..=5) or the mixed placeholder. TrackRow retains the raw byte.
+    pub rating: String,
     pub key: String,
     pub mood: String,
     pub language: String,
@@ -196,6 +215,7 @@ pub(crate) enum InspectorField {
     EncodedBy,
     Subtitle,
     Bpm,
+    Rating,
     Key,
     Mood,
     Language,
@@ -782,4 +802,19 @@ pub(crate) enum Message {
     HideSelected,
     UnhideSelected,
     DeleteSelectedFromSonora,
+}
+
+#[cfg(test)]
+mod rating_tests {
+    use super::*;
+
+    #[test]
+    fn issue_six_ratings_round_trip() {
+        assert_eq!(RATING_BYTES, [0, 1, 64, 128, 196, 255]);
+        for (stars, byte) in RATING_BYTES.into_iter().enumerate() {
+            assert_eq!(rating_stars(Some(byte)), stars as u8);
+        }
+        assert_eq!(rating_stars(None), 0);
+        assert_eq!(rating_stars(Some(192)), 4);
+    }
 }
