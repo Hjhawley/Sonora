@@ -66,16 +66,16 @@ pub(crate) fn normalize_release_date(raw: &str) -> Option<String> {
         return None;
     }
 
-    if let Some(prefix) = value.get(0..10) {
-        if is_valid_release_date_yyyy_mm_dd(prefix) {
-            return Some(prefix.to_string());
-        }
+    if let Some(prefix) = value.get(0..10)
+        && is_valid_release_date_yyyy_mm_dd(prefix)
+    {
+        return Some(prefix.to_string());
     }
 
-    if let Some(prefix) = value.get(0..4) {
-        if is_valid_release_date_yyyy(prefix) {
-            return Some(prefix.to_string());
-        }
+    if let Some(prefix) = value.get(0..4)
+        && is_valid_release_date_yyyy(prefix)
+    {
+        return Some(prefix.to_string());
     }
 
     None

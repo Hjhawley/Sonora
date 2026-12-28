@@ -145,13 +145,11 @@ pub(crate) fn save_completed(state: &mut Sonora, report: SaveReport) -> Task<Mes
     state.saving = false;
 
     for file in &report.files {
-        match file.refreshed_row.as_ref() {
-            Some(refreshed_row) => {
-                if let Some(slot) = state.track_by_id_mut(file.id) {
-                    *slot = refreshed_row.clone();
-                }
-            }
-            None => {}
+        let Some(refreshed_row) = file.refreshed_row.as_ref() else {
+            continue;
+        };
+        if let Some(slot) = state.track_by_id_mut(file.id) {
+            *slot = refreshed_row.clone();
         }
     }
 
@@ -180,28 +178,27 @@ pub(crate) fn save_completed(state: &mut Sonora, report: SaveReport) -> Task<Mes
             status.push_str(&format!("Changes saved to {} files.", report.requested));
         }
 
-        match report.db_error.as_ref() {
-            Some(db_error) => {
-                status.push_str(&format!(
-                    " The files were updated, but Sonora could not fully update its library \
-                     cache: {db_error}. Run Scan before restarting."
-                ));
-            }
-            None => {}
+        if let Some(db_error) = report.db_error.as_ref() {
+            status.push_str(&format!(
+                " The files were updated, but Sonora could not fully update its library \
+                 cache: {db_error}. Run Scan before restarting."
+            ));
         }
 
         state.status = status;
     } else {
         state.refresh_inspector_dirty();
 
-        let mut first_error = "An unknown save error occurred.".to_string();
-
-        'error_search: for file in &report.files {
-            for error in &file.errors {
-                first_error = format!("{}: {error}", file.path.display());
-                break 'error_search;
-            }
-        }
+        // Report the first error in batch order, skipping files without errors.
+        let first_error = report
+            .files
+            .iter()
+            .find_map(|file| {
+                file.errors
+                    .first()
+                    .map(|error| format!("{}: {error}", file.path.display()))
+            })
+            .unwrap_or_else(|| "An unknown save error occurred.".to_string());
 
         let mut status = format!(
             "Save partially completed: {complete_count} of {} files finished without errors. \
@@ -209,13 +206,10 @@ pub(crate) fn save_completed(state: &mut Sonora, report: SaveReport) -> Task<Mes
             report.requested
         );
 
-        match report.db_error.as_ref() {
-            Some(db_error) => {
-                status.push_str(&format!(
-                    " Library-cache update also failed: {db_error}. Run Scan before restarting."
-                ));
-            }
-            None => {}
+        if let Some(db_error) = report.db_error.as_ref() {
+            status.push_str(&format!(
+                " Library-cache update also failed: {db_error}. Run Scan before restarting."
+            ));
         }
 
         state.status = status;

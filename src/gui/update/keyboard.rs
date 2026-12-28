@@ -42,12 +42,11 @@ fn handle_key_pressed(state: &mut Sonora, key: Key, modified_key: Key) -> Task<M
     let shift = state.modifiers.shift();
     let ctrl = state.modifiers.control();
 
-    if ctrl {
-        if let Key::Character(s) = &modified_key {
-            if s.eq_ignore_ascii_case("a") {
-                return selection::select_all_in_context(state);
-            }
-        }
+    if ctrl
+        && let Key::Character(s) = &modified_key
+        && s.eq_ignore_ascii_case("a")
+    {
+        return selection::select_all_in_context(state);
     }
 
     // Don't let playback shortcuts mess with text editing

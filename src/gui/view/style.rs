@@ -31,14 +31,15 @@ pub(crate) const ROW_BORDER: Color = Color::from_rgb8(0x2A, 0x2A, 0x2A);
 
 // Shared surface band style for things like the track table header.
 pub(crate) fn table_header_band_style() -> container::Style {
-    let mut style = container::Style::default();
-    style.background = Some(Background::Color(SURFACE_1));
-    style.border = Border {
-        color: BORDER,
-        width: 1.0,
-        radius: 0.0.into(),
-    };
-    style
+    container::Style {
+        background: Some(Background::Color(SURFACE_1)),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    }
 }
 
 pub(crate) fn track_row_style(
@@ -60,14 +61,15 @@ pub(crate) fn track_row_style(
         ROW_BORDER
     };
 
-    let mut style = container::Style::default();
-    style.background = Some(Background::Color(bg));
-    style.border = Border {
-        color: border_color,
-        width: if is_selected { 1.0 } else { 0.0 },
-        radius: 0.0.into(),
-    };
-    style
+    container::Style {
+        background: Some(Background::Color(bg)),
+        border: Border {
+            color: border_color,
+            width: if is_selected { 1.0 } else { 0.0 },
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    }
 }
 
 fn flat_button_style(
@@ -205,12 +207,13 @@ pub(crate) fn sonora_input(theme: &Theme, status: text_input::Status) -> text_in
 }
 
 pub(crate) fn surface_card_style() -> container::Style {
-    let mut style = container::Style::default();
-    style.background = Some(Background::Color(SURFACE_1));
-    style.border = Border {
-        color: BORDER,
-        width: 1.0,
-        radius: 0.0.into(),
-    };
-    style
+    container::Style {
+        background: Some(Background::Color(SURFACE_1)),
+        border: Border {
+            color: BORDER,
+            width: 1.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    }
 }

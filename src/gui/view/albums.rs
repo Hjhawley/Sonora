@@ -3,6 +3,7 @@
 //! Album view:
 //! - album grid when no album is selected
 //! - album detail screen when an album is selected
+//!
 //! Album View owns:
 //! - album grid layout
 //! - album detail layout

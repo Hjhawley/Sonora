@@ -46,12 +46,11 @@ fn build_probe_only_row(path: PathBuf, audio: AudioProperties) -> TrackRow {
     let mut row = TrackRow::empty(path.clone());
     apply_audio_properties(&mut row, audio);
 
-    if row.bitrate_kbps.is_none() {
-        if let (Some(bytes), Some(duration_ms)) =
+    if row.bitrate_kbps.is_none()
+        && let (Some(bytes), Some(duration_ms)) =
             (mp3_audio_bytes_excluding_id3(&path), row.duration_ms)
-        {
-            row.bitrate_kbps = average_bitrate_kbps_from_audio_bytes(bytes, duration_ms);
-        }
+    {
+        row.bitrate_kbps = average_bitrate_kbps_from_audio_bytes(bytes, duration_ms);
     }
 
     row
@@ -235,10 +234,10 @@ fn text_frame(tag: &Tag, id: &str) -> Option<String> {
 
 fn first_comment(tag: &Tag) -> Option<String> {
     for frame in tag.frames() {
-        if frame.id() == "COMM" {
-            if let Content::Comment(comment) = frame.content() {
-                return Some(comment.text.clone());
-            }
+        if frame.id() == "COMM"
+            && let Content::Comment(comment) = frame.content()
+        {
+            return Some(comment.text.clone());
         }
     }
 
@@ -247,10 +246,10 @@ fn first_comment(tag: &Tag) -> Option<String> {
 
 fn first_lyrics(tag: &Tag) -> Option<String> {
     for frame in tag.frames() {
-        if frame.id() == "USLT" {
-            if let Content::Lyrics(lyrics) = frame.content() {
-                return Some(lyrics.text.clone());
-            }
+        if frame.id() == "USLT"
+            && let Content::Lyrics(lyrics) = frame.content()
+        {
+            return Some(lyrics.text.clone());
         }
     }
 
@@ -263,10 +262,10 @@ fn user_text_value(tag: &Tag, description: &str) -> Option<String> {
             continue;
         }
 
-        if let Content::ExtendedText(extended_text) = frame.content() {
-            if extended_text.description.eq_ignore_ascii_case(description) {
-                return Some(extended_text.value.clone());
-            }
+        if let Content::ExtendedText(extended_text) = frame.content()
+            && extended_text.description.eq_ignore_ascii_case(description)
+        {
+            return Some(extended_text.value.clone());
         }
     }
 
@@ -275,10 +274,10 @@ fn user_text_value(tag: &Tag, description: &str) -> Option<String> {
 
 fn popm_rating_and_count(tag: &Tag) -> (Option<u8>, Option<u64>) {
     for frame in tag.frames() {
-        if frame.id() == "POPM" {
-            if let Content::Popularimeter(popularimeter) = frame.content() {
-                return (Some(popularimeter.rating), Some(popularimeter.counter));
-            }
+        if frame.id() == "POPM"
+            && let Content::Popularimeter(popularimeter) = frame.content()
+        {
+            return (Some(popularimeter.rating), Some(popularimeter.counter));
         }
     }
 

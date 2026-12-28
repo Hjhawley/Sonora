@@ -15,7 +15,7 @@ pub fn default_db_path() -> Result<PathBuf, String> {
         dir.push("Sonora");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         dir.push("sonora.sqlite3");
-        return Ok(dir);
+        Ok(dir)
     }
 
     #[cfg(target_os = "macos")]
@@ -27,7 +27,7 @@ pub fn default_db_path() -> Result<PathBuf, String> {
         dir.push("Sonora");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         dir.push("sonora.sqlite3");
-        return Ok(dir);
+        Ok(dir)
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -47,7 +47,7 @@ pub fn default_db_path() -> Result<PathBuf, String> {
         dir.push("sonora");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         dir.push("sonora.sqlite3");
-        return Ok(dir);
+        Ok(dir)
     }
 
     #[cfg(not(any(

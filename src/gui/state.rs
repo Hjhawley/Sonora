@@ -4,6 +4,7 @@
 //! - no view code (rendering)
 //! - no update code (state transitions)
 //! - no blocking IO except light startup library restore
+//!
 //! If you’re looking for "how things change", that lives in `gui/update/*`.
 //! If you’re looking for "how things look", that lives in `gui/view/*`.
 
@@ -229,8 +230,9 @@ pub(crate) struct PickedArtwork {
     pub mime: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) enum ArtworkEdit {
+    #[default]
     Unchanged,
     Remove,
     Replace {
@@ -247,12 +249,6 @@ impl ArtworkEdit {
             Self::Unchanged => true,
             Self::Remove | Self::Replace { .. } => false,
         }
-    }
-}
-
-impl Default for ArtworkEdit {
-    fn default() -> Self {
-        Self::Unchanged
     }
 }
 
@@ -418,24 +414,26 @@ pub(crate) struct Sonora {
     pub inspector_mixed: BTreeMap<InspectorField, bool>,
 }
 
+/// Persisted volume, preferred layout and library folders restored at startup.
+type StartupSettings = (Option<f32>, Option<ViewMode>, Vec<PathBuf>);
+
 impl Sonora {
     /// Real application startup constructor.
     pub fn new() -> Self {
         let (playback_controller, playback_events) = start_playback();
 
-        let (saved_volume, saved_view_mode, roots) =
-            (|| -> Result<(Option<f32>, Option<ViewMode>, Vec<PathBuf>), String> {
-                let db_path = core::db::default_db_path()?;
-                let db = core::db::Db::open(&db_path)?;
+        let (saved_volume, saved_view_mode, roots) = (|| -> Result<StartupSettings, String> {
+            let db_path = core::db::default_db_path()?;
+            let db = core::db::Db::open(&db_path)?;
 
-                let saved_view_mode = db
-                    .load_view_mode()?
-                    .as_deref()
-                    .and_then(ViewMode::from_db_value);
+            let saved_view_mode = db
+                .load_view_mode()?
+                .as_deref()
+                .and_then(ViewMode::from_db_value);
 
-                Ok((db.load_volume()?, saved_view_mode, db.load_roots()?))
-            })()
-            .unwrap_or((None, None, Vec::new()));
+            Ok((db.load_volume()?, saved_view_mode, db.load_roots()?))
+        })()
+        .unwrap_or((None, None, Vec::new()));
 
         let saved_volume = saved_volume.unwrap_or(1.0).clamp(0.0, 1.0);
         let saved_view_mode = saved_view_mode.unwrap_or(ViewMode::Tracks);

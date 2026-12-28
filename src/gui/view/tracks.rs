@@ -201,7 +201,7 @@ fn build_tracks_body<'a>(
         };
 
         let absolute_index = start_index + relative_index;
-        let zebra_even = absolute_index % 2 == 0;
+        let zebra_even = absolute_index.is_multiple_of(2);
 
         let is_selected = state.selected_tracks.contains(&id);
         let is_now_playing = state.now_playing == Some(id);

@@ -98,10 +98,10 @@ fn selected_rows(state: &Sonora) -> Vec<&TrackRow> {
                 rows.push(&state.tracks[index]);
             }
         }
-    } else if let Some(id) = state.selected_track {
-        if let Some(index) = state.index_of_id(id) {
-            rows.push(&state.tracks[index]);
-        }
+    } else if let Some(id) = state.selected_track
+        && let Some(index) = state.index_of_id(id)
+    {
+        rows.push(&state.tracks[index]);
     }
 
     rows
@@ -130,12 +130,15 @@ fn mixed_or_value<T: PartialEq + Copy>(
 fn rating_controls(state: &Sonora) -> Column<'_, Message> {
     let mixed = is_mixed(state, Field::Rating);
     let stars = state.inspector.rating.parse::<u8>().unwrap_or(0);
-    let label = if mixed {
-        "Rating (mixed)".to_owned()
-    } else if stars == 0 {
-        "Unrated".to_owned()
-    } else {
-        format!("Rating {stars}/5")
+    // Fixed labels avoid formatting a new String on every redraw.
+    let label = match (mixed, stars) {
+        (true, _) => "Rating (mixed)",
+        (false, 1) => "Rating 1/5",
+        (false, 2) => "Rating 2/5",
+        (false, 3) => "Rating 3/5",
+        (false, 4) => "Rating 4/5",
+        (false, 5) => "Rating 5/5",
+        _ => "Unrated",
     };
 
     let mut controls: Row<'_, Message> = Row::new().spacing(4);
@@ -184,13 +187,11 @@ fn build_selection_info_section(state: &Sonora) -> Column<'_, Message> {
 
     let selection_count = rows.len();
 
-    let path_line: String;
-
-    if selection_count == 1 {
-        path_line = primary.path.display().to_string();
+    let path_line = if selection_count == 1 {
+        primary.path.display().to_string()
     } else {
-        path_line = mixed_display_string().to_string();
-    }
+        mixed_display_string().to_string()
+    };
 
     let technical_line = format!(
         "Artwork: {} | Duration: {} | Avg. Bitrate: {} | Sample Rate: {} | Channels: {}",
@@ -308,7 +309,7 @@ fn artwork_status_text(state: &Sonora, rows: &[&TrackRow]) -> String {
     status.push_str("Artwork state: ");
     status.push_str(mixed_display_string());
 
-    return status;
+    status
 }
 
 fn build_artwork_section(state: &Sonora) -> Column<'_, Message> {

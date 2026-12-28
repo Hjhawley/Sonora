@@ -48,10 +48,10 @@ fn clear_playback_ui(state: &mut Sonora) {
 }
 
 fn persist_volume(volume: f32) {
-    if let Ok(db_path) = crate::core::db::default_db_path() {
-        if let Ok(db) = crate::core::db::Db::open(&db_path) {
-            let _ = db.save_volume(volume);
-        }
+    if let Ok(db_path) = crate::core::db::default_db_path()
+        && let Ok(db) = crate::core::db::Db::open(&db_path)
+    {
+        let _ = db.save_volume(volume);
     }
 }
 
@@ -138,14 +138,14 @@ fn rebuild_shuffle_order_with_anchor(state: &mut Sonora, anchor: Option<TrackId>
         return;
     }
 
-    if let Some(anchor_id) = anchor {
-        if let Some(anchor_idx) = ids.iter().position(|&id| id == anchor_id) {
-            ids.remove(anchor_idx);
-            ids.shuffle(&mut rand::thread_rng());
-            ids.insert(0, anchor_id);
-            state.shuffled_ids = ids;
-            return;
-        }
+    if let Some(anchor_id) = anchor
+        && let Some(anchor_idx) = ids.iter().position(|&id| id == anchor_id)
+    {
+        ids.remove(anchor_idx);
+        ids.shuffle(&mut rand::thread_rng());
+        ids.insert(0, anchor_id);
+        state.shuffled_ids = ids;
+        return;
     }
 
     ids.shuffle(&mut rand::thread_rng());
@@ -177,10 +177,10 @@ fn preferred_start_track_id(state: &mut Sonora) -> Option<TrackId> {
         return None;
     }
 
-    if let Some(selected_id) = state.selected_track {
-        if ids.contains(&selected_id) {
-            return Some(selected_id);
-        }
+    if let Some(selected_id) = state.selected_track
+        && ids.contains(&selected_id)
+    {
+        return Some(selected_id);
     }
 
     ids.first().copied()

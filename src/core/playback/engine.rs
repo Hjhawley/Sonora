@@ -391,10 +391,10 @@ impl PlaybackEngine {
             },
         };
 
-        if let Some(shared) = &self.shared_queue {
-            if let Ok(mut shared) = shared.lock() {
-                shared.queued.push_back(queued);
-            }
+        if let Some(shared) = &self.shared_queue
+            && let Ok(mut shared) = shared.lock()
+        {
+            shared.queued.push_back(queued);
         }
 
         Ok(())
@@ -468,10 +468,10 @@ impl PlaybackEngine {
     }
 
     fn take_upcoming_queue(&mut self) -> VecDeque<QueuedTrackSource> {
-        if let Some(shared) = &self.shared_queue {
-            if let Ok(mut shared) = shared.lock() {
-                return std::mem::take(&mut shared.queued);
-            }
+        if let Some(shared) = &self.shared_queue
+            && let Ok(mut shared) = shared.lock()
+        {
+            return std::mem::take(&mut shared.queued);
         }
 
         VecDeque::new()
@@ -484,10 +484,10 @@ impl PlaybackEngine {
     }
 
     fn clear_upcoming_queue(&mut self) {
-        if let Some(shared) = &self.shared_queue {
-            if let Ok(mut shared) = shared.lock() {
-                shared.queued.clear();
-            }
+        if let Some(shared) = &self.shared_queue
+            && let Ok(mut shared) = shared.lock()
+        {
+            shared.queued.clear();
         }
     }
 

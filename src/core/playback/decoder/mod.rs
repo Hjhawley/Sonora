@@ -33,8 +33,10 @@ pub fn open_source_at_ms(
         hint.with_extension(ext);
     }
 
-    let mut format_opts = FormatOptions::default();
-    format_opts.enable_gapless = true;
+    let format_opts = FormatOptions {
+        enable_gapless: true,
+        ..Default::default()
+    };
 
     let probed = symphonia::default::get_probe()
         .format(&hint, mss, &format_opts, &MetadataOptions::default())

@@ -219,8 +219,10 @@ fn probe_generic_audio_properties(path: &Path) -> Result<AudioProperties, String
         hint.with_extension(extension);
     }
 
-    let mut format_options = FormatOptions::default();
-    format_options.enable_gapless = true;
+    let format_options = FormatOptions {
+        enable_gapless: true,
+        ..Default::default()
+    };
 
     let probed = symphonia::default::get_probe()
         .format(

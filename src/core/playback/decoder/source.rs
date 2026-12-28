@@ -196,7 +196,7 @@ fn audio_buffer_ref_to_interleaved_f32(decoded: AudioBufferRef<'_>) -> (u32, u16
             (sample_rate, channels, out)
         }
         other => {
-            let spec = SignalSpec::new(other.spec().rate, other.spec().channels.clone());
+            let spec = SignalSpec::new(other.spec().rate, other.spec().channels);
             let sample_rate = spec.rate;
             let channels = spec.channels.count() as u16;
             let frames = other.frames();
